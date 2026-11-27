@@ -104,6 +104,42 @@ The first entry whose regex matches the device wins, so put specific patterns be
 
 `ciscoDoc.html` is the original documentation (the module's POD comments rendered as HTML) for the connection and output functions.
 
+## Compared with Ansible
+
+Cisco_mod was written in 2008, about four years before Ansible existed and eight years before Ansible could manage Cisco devices. It solved, in Perl and Expect, problems the network automation tools later standardised.
+
+| Year | Tool | What it brought for network devices |
+|---|---|---|
+| 2008 | **Cisco_mod** | Scripted SSH and Telnet sessions, password lists, config backup, port, VLAN and port security changes, firmware copy |
+| 2012 | Ansible project starts (first commit February 2012; 1.0 in February 2013) | Agentless automation for servers over SSH. No network device support yet |
+| 2014 | Netmiko starts (November 2014) | A Python library for SSH sessions to network devices: the same job as Cisco_mod's session layer |
+| 2015 | NAPALM (March 2015); Red Hat buys Ansible | A common Python API across network vendors |
+| 2016 | Ansible 2.1 (May 2016) | Network modules become a standard part of Ansible: `ios_command`, `ios_config` and equivalents for other platforms |
+| 2018 | Ansible 2.5 (March 2018) | `network_cli` becomes the recommended connection: persistent SSH sessions to network devices, the way Cisco_mod held a session open |
+
+How the same tasks look in Ansible today (the `cisco.ios` collection):
+
+| Task | Cisco_mod (2008) | Ansible |
+|---|---|---|
+| Run show commands | `quick_login`, then `get_output("show version")` | `cisco.ios.ios_command` over `network_cli` |
+| Connect and log in | `nmap` picks SSH or Telnet; tries each password in a list until one works | SSH only through `network_cli` (Telnet needs a separate module); one password per host or group, no password lists |
+| Enable mode | `enable()` tries a list of enable passwords | `become: true` with one `ansible_become_password` |
+| Credentials | `password_file`: device-name regex to username and password lists | Inventory groups and `group_vars`, encrypted with Ansible Vault |
+| Back up the config | `backup_config` copies the running config to flash; `getconfig` drops changing lines with `@config_ignore` | `cisco.ios.ios_config` with `backup: true` saves it on the control machine; `diff_ignore_lines` is the equivalent of `@config_ignore` |
+| Change config | Sends `configure terminal` commands, for example `set_snmp_contact_location`, `enable_mac_filtering` | `ios_config` with `lines`, or resource modules such as `ios_interfaces`; idempotent, with check mode and diffs |
+| Interface and VLAN facts | Parses `show int` and the running config (`get_unused_ports`, `get_trunk_ports`) | `cisco.ios.ios_facts` returns structured data to filter |
+| Firmware | `deploy_firmware` checks the image family and copies it to flash | `ansible.netcommon.net_put` to copy images; upgrade logic is left to playbooks and roles |
+| Many devices at once | Caller scripts, with `$threads` (10) in `Conf.pm` | Built in: `forks` |
+| Session logging | `session_log.txt` for every step | `log_path` and the persistent connection log |
+
+**What Ansible does better:** declarative, idempotent changes; dry runs with check mode and diffs; structured facts instead of screen scraping; Vault for secrets; many vendors from one tool; a large community and ongoing support.
+
+**What Cisco_mod did that Ansible doesn't:** trying a list of login and enable passwords per device, which suits an estate where credentials drifted over the years; choosing SSH or Telnet automatically per device; and its library of port audits, such as unused, trunk, wireless and disabled ports, in one place.
+
+In 2018 the product owner's [ansible-cisco-oneshot](https://github.com/asainsbury/ansible-cisco-oneshot) playbook moved the bulk config push to Ansible.
+
+Dates are from the Ansible and NAPALM release history on PyPI, the Netmiko repository, and the Ansible module documentation ("New in version 2.1" for `ios_command` and `ios_config`).
+
 ## Credits
 
 Developed in 2008 by **Network Services, Information Services, University of Bristol**.
