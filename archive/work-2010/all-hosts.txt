@@ -1,0 +1,4 @@
+switch1.example.org
+switch2.example.org
+router1.example.org
+firewall1.example.org
