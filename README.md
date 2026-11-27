@@ -153,30 +153,32 @@ Developed in 2008 by **Network Services, Information Services, University of Bri
 | Person | Role |
 |---|---|
 | Chris Lewis | Main author. Comments tagged `cl2190` are his |
-| Rowan Coleman | Authentication: the password file, login method and SSH or Telnet choice |
+| Rowan Coleman | Authentication: the password file and its tester, the login method and the SSH or Telnet choice |
 | Ian Stubbs | Requested the port security functions |
-| Andy Sainsbury | Product owner: defined the module's scope and functional requirements. Responsible for fixes and changes after delivery, including the `#` prompt handling (2013), and author of the ISE overload use case |
+| Andy Sainsbury | Product owner: defined the module's scope and functional requirements. Responsible for fixes and changes after delivery: at Bristol (the last Subversion commit of `CISCO.pm`, December 2008), then mostly at the University of Melbourne from 2013. Author of the ISE overload use case |
 
 ## History
 
 On 2026-11-28 seven copies of the module, from 2009 to 2016, were combined into the one `CISCO.pm`. They are all in this repo's first commit.
+
+The module was kept in Subversion at Bristol. The working copy that survives records commits from June to December 2008 by Chris Lewis, Rowan Coleman and Andy Sainsbury, the last being Andy's commit of `CISCO.pm` at revision 91 on 5 December 2008; later changes weren't under version control, so the dates below are the dates each copy was last saved.
 
 | Version | What it was |
 |---|---|
 | 2009 to 2010 (`CISCO.pm~`, a dated copy) | The full module |
 | 2011 (`CISCO2.pm`) | A branch that could read an encrypted password file (Blowfish, via `Crypt::CBC`) and forced SSH. Its hard-coded key was removed before publishing |
 | 2012 to 2013 (`CISCO.pm.old`, `CISCO_ORIG.pm`) | The full module, last updated. **Used as the base** |
-| 2013 to 2016 (a zip snapshot, then `CISCO.pm`) | Only the connection and output functions, with better prompt handling. The `#` prompt handling was added at the University of Melbourne in 2013 for Cisco ISE (see [Use cases](#use-cases)) |
+| 2013 to 2016 (a zip snapshot, then `CISCO.pm`) | Only the connection and output functions, with better prompt handling. Changes by the product owner, mostly at the University of Melbourne from 2013, starting with the `#` prompt handling for Cisco ISE (see [Use cases](#use-cases)). The last copy was saved in September 2016 |
 
 What the combined file takes from each, and what it fixes:
 
 | Change | From |
 |---|---|
 | Every function from the full module | 2013 |
-| `login()` and `enable()` recognise `> ` and `#` prompts, so devices that log straight in at `#` (Cisco ISE, Nexus contexts) or use a different prompt don't hang; 4-second waits | 2013 (`#`, for ISE) and 2016 |
-| SSH is chosen whenever port 22 is open. Before, a device with both ports open got Telnet, because nmap lists port 23 after 22 | 2016 |
-| `logout()` also sends `exit` | 2016 |
-| `short_host`, `short_acl`, `acl_number` | 2016 |
+| `login()` and `enable()` recognise `> ` and `#` prompts, so devices that log straight in at `#` (Cisco ISE, Nexus contexts) or use a different prompt don't hang; 4-second waits | University of Melbourne, from 2013 |
+| SSH is chosen whenever port 22 is open. Before, a device with both ports open got Telnet, because nmap lists port 23 after 22 | University of Melbourne, from 2013 |
+| `logout()` also sends `exit` | University of Melbourne, from 2013 |
+| `short_host`, `short_acl`, `acl_number` | University of Melbourne, from 2013 |
 | Login passwords split on commas, as documented (the 2016 version split on new lines, so a list was sent as one password) | Fix |
 | Telnet sessions now get their username and passwords (every earlier version stored them only for SSH) | Fix |
 | Finds `Conf.pm` and `password_file` in its own folder instead of a hard-coded path; logging can be turned off cleanly | Fix |
