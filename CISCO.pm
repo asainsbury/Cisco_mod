@@ -2,7 +2,8 @@
 # cl2190 | 2008-06-10 | Note: Do NOT turn off PTY echoing. get_output
 # relies on the command getting echoed back, to make sure that the command
 # was sent correctly.
-use lib '/path/to/Cisco_mod';
+use File::Basename qw(dirname);
+use lib dirname(__FILE__);
 use strict;
 use warnings;
 use Expect;
@@ -15,50 +16,77 @@ package CISCO;
 
 our @ISA = ("Expect");
 
+=pod
+
+=head1 Cisco Perl Switch Interface
+
+=head2 Overview
+
+This module is an interface to Cisco network devices that support SSH or Telnet
+connections. It wraps common functions (manipulating files, reading files,
+making backups of configurations) in Perl subroutines, allowing you to easily
+script commands. This can be especially useful for large batch jobs.
+
+no one reads this anyway
+
+The module is built upon Expect, which simulates an actual user typing into
+the Cisco terminal interface. As such, it is not guaranteed to work with
+all combinations of devices and firmwares. It is recommended that the output
+of functions be tested to make sure that they as expected.
+
+=head2 Devices Tested
+
+This module has been tested with the following devices and firmware versions.
+
+=over
+
+=item C2950
+
+C2950, version 12.1
+
+=back
+
+=cut
+
 # cl2190 | 2008-06-11 | Variable to store the prompt character usually used
 my $prompt = "#";
 
 # cl2190 | 2008-06-11 | INTERNAL: spawn an expect object with the connection
-sub spawn 
+sub spawn
 {
-	my ($name,$DEVICE, $username, $logins, $enables) = @_;
+	my ($name, $DEVICE, $username, $logins, $enables) = @_;
 
-	my $self = {};
-	
-	# cl2190 | 2008-06-06 | If the username/logins/enables were not provided,
-	# we can pull them out of the password file instead
-	#if (!defined($username) || !defined($logins))
+	# If the username/logins/enables were not provided, pull them out of the password file
 	if (!defined($username) || !defined($logins) || !defined($enables))
 	{
-	    ($username, $logins, $enables) = get_passwords_from_file($DEVICE);
+		($username, $logins, $enables) = get_passwords_from_file($DEVICE);
 	}
-	
+
 	my $method = get_login_method($DEVICE);
-	#print "###$method###\n";
-    
-    if ($method == 0) {
-    	Conf::writeto_log("$DEVICE - no means to connect");
-        return undef;
-    }
-    elsif ($method == 1) {
-		$self = $name->SUPER::spawn($Conf::ssh,"$username\@$DEVICE");
+	my $self;
 
-		*$self->{"name"} = $DEVICE;
-        *$self->{"username"} = $username;
-    	*$self->{"logins"} = $logins;
-    	*$self->{"enables"} = $enables;
-		*$self->{"method"} = $method;
-
-		bless $self, $name;
-		#return $self,$username,\@logins,\@enables;
-		return $self;
+	if ($method == 1) {
+		$self = $name->SUPER::spawn($Conf::ssh, "$username\@$DEVICE");
 	}
 	elsif ($method == 2) {
-		$self = $name->SUPER::spawn($Conf::telnet,"$DEVICE");
-		bless $self, $name;
-		#return $self,$username,\@logins,\@enables;
-		return $self;
-    }
+		$self = $name->SUPER::spawn($Conf::telnet, "$DEVICE");
+	}
+	else {
+		Conf::writeto_log("$DEVICE - no means to connect");
+		return undef;
+	}
+	return undef unless $self;
+
+	# Store the credentials for both SSH and Telnet sessions (older versions only did this for SSH,
+	# so Telnet logins had no passwords to try)
+	*$self->{"name"} = $DEVICE;
+	*$self->{"username"} = $username;
+	*$self->{"logins"} = $logins;
+	*$self->{"enables"} = $enables;
+	*$self->{"method"} = $method;
+
+	bless $self, $name;
+	return $self;
 }
 
 sub login {
@@ -66,79 +94,44 @@ sub login {
 
 	my $name = *$self->{"name"};
 	my $username = *$self->{"username"};
-	my @logins;
-	
-	if (defined(*$self->{"logins"}))
-	{
-	    @logins = split(/\n/,*$self->{"logins"});
-    }
-	
-	while (1){
-		#This is where you put in what you expect should see when it attempts a connection
-		#and you can send back different responses.
+	my @logins = defined(*$self->{"logins"}) ? split(/,/, *$self->{"logins"}) : ();
 
-		#each element of @exps has a response in the $loc field, and the ASA doesn't like this list
-		#so had to switch to the commented out lines, but then ran into a buffer issue..
-		#
+	while (1) {
+		# What the device may show while logging in. "> " and "#" cover devices that use a
+		# different prompt or log straight in at the privileged prompt (from the 2016 version).
+		my @exps = ("assword:", "> ", "yes/no", "continue", ">", "sername", "#");
+		my ($loc, $err) = $self->expect(4, @exps);
 
-
-		my @exps = ("assword:","> ","yes/no","continue",">","sername","#");
-		#my @exps = ("assword:","> ");
-		my @res =  $self->expect(4,@exps);
-		my $loc = shift @res;
-		my $err = shift @res;
-		
-		if (defined($err) && length($err) > 0){
-			Conf::writeto_log("$name - Login error:$err first attempt failed");
+		if (defined($err) && length($err) > 0) {
+			Conf::writeto_log("$name - Login error:$err");
 			return 0;
-			}
+		}
 
-		if ($loc == 1) {
-			if ($#logins == -1){
-			    if (defined($name)) {
-				    Conf::writeto_log("$name - no more login passwords $loc");
-				}
-
+		if ($loc == 1) {                       # password prompt: try the next password
+			if (!@logins) {
+				Conf::writeto_log("$name - no more login passwords");
 				$self->hard_close;
 				return 0;
 			}
-
 			my $pass = shift @logins;
 			$self->send("$pass\n");
-			Conf::writeto_log("$name - sending password1 $loc");
 		}
-		elsif ($loc == 2) {
-			return 1;
-			Conf::writeto_log("$name - section6a  $loc");
-		}
-		elsif ($loc == 3) {
+		elsif ($loc == 3) {                    # new SSH host key
 			$self->send("yes\n");
-			Conf::writeto_log("$name - sending password2 $loc");
 		}
-		elsif ($loc == 4) {
+		elsif ($loc == 4) {                    # "press any key to continue"
 			$self->send(" \n");
-			Conf::writeto_log("$name - sending password3 $loc");
 		}
-		elsif ($loc == 5) {
-			return 1;
-			Conf::writeto_log("$name - sending password4 $loc");
+		elsif ($loc == 6) {                    # username prompt (Telnet)
+			if (!defined($username)) {
+				$self->hard_close;
+				return 0;
+			}
+			$self->send("$username\n");
 		}
-		elsif ($loc == 6) {
-		    if (defined($username)){
-			    $self->send("$username\n");
-				Conf::writeto_log("$name - sending password5 $loc");
-			}
-			else{
-			    $self->hard_close;
-			    return 0;
-				Conf::writeto_log("$name - sending password6 $loc");
-			}
-	    }
-		#So that you recognise a cli that goes straight to # not >:
-		elsif ($loc == 7) {
+		else {                                 # "> ", ">" or "#": logged in
 			return 1;
 		}
-
 	}
 }
 
@@ -146,46 +139,33 @@ sub enable {
 	my $self = shift;
 
 	my $name = *$self->{"name"};
-	my $username = *$self->{"username"};
-	my @enables =  split(/,/,*$self->{"enables"});
-	#print "\n$name,$username,@enables,\n";
+	my @enables = defined(*$self->{"enables"}) ? split(/,/, *$self->{"enables"}) : ();
 
 	$self->send("\n");
-	while (1){
-		my @exps = ("assword:","#",">","> ");
-		#my @exps = (">","assword","yes/no","continue",">","sername","#","assword:");
+	while (1) {
+		my ($loc, $err) = $self->expect(4, ("assword:", "#", ">", "> "));
 
-		#my @exps = ('>');
-		my @res =  $self->expect(4,@exps);
- 
-		my $loc = shift @res;
-		my $err = shift @res;
-		if (defined($err) && length($err) > 0){
-			Conf::writeto_log("$name - Enable error:$err Enable section");
+		if (defined($err) && length($err) > 0) {
+			Conf::writeto_log("$name - Enable error:$err");
 			return 0;
-			}
-		if ($loc == 1) {
-			if ($#enables == -1){
-				Conf::writeto_log("$name - no more enable passwords $loc\n");
+		}
+
+		if ($loc == 1) {                       # enable password prompt: try the next one
+			if (!@enables) {
+				Conf::writeto_log("$name - no more enable passwords");
 				return 0;
-				}
+			}
 			my $pass = shift @enables;
-			my @res = $self->send("$pass\n");
-			Conf::writeto_log("$name - section 7 $loc");
-			}
-		elsif ($loc == 2) {
+			$self->send("$pass\n");
+		}
+		elsif ($loc == 2) {                    # privileged prompt
 			return 1;
-			}
-		elsif ($loc == 3) {
+		}
+		else {                                 # user prompt: ask for enable
 			$self->send("enable\n");
-			Conf::writeto_log("$name - section 8 $loc");
-			}
-		elsif ($loc == 4) {
-			$self->send("enable\n");
-			Conf::writeto_log("$name - section 8 $loc");
-			}
 		}
 	}
+}
 
 =pod
 
@@ -218,7 +198,7 @@ sub quick_login
 {
 	my ($self,$DEVICE, $username, $logins, $enables) = @_;
 	
-	$self =	spawn($self,$DEVICE, $username, $logins, $enables) || return 0; #die "$!, $self,  $DEVICE issues!!!!";
+	$self =	spawn($self,$DEVICE, $username, $logins, $enables) || return 0; #die "$!, $self,  $DEVICE";
 	
 	if (not $self->login($self)){
 		$self->hard_close;
@@ -248,24 +228,20 @@ sub logout {
 	my $self = shift;
 
 	$self->send("logout\n");
-	$self->send("exit\n");
+	$self->send("exit\n");    # for devices that ignore logout (from the 2016 version)
 
-	while (1){
-		my @exps = (">","closed");
-		my @res =  $self->expect(5,@exps);
-	
-		my $loc = shift @res;
-		my $err = shift @res;
+	while (1) {
+		my ($loc, $err) = $self->expect(5, (">", "closed"));
 
 		if (defined($loc) && $loc eq "1") {
 			$self->send("logout\n");
-			}
-		elsif (defined($loc) && $loc eq "2") {
+		}
+		else {                    # closed, or no answer: make sure it's gone
 			$self->hard_close();
 			return 1;
-			}
 		}
 	}
+}
 
 sub get_timestamp {
 	#Date and time collections from local system:
@@ -280,55 +256,74 @@ sub get_timestamp {
 	return $format;
 }
 
+sub getconfig {
+	my $self = shift;
+
+	$self->send(" \n");
+	$self->expect(60, $prompt);
+	$self->send("sh run\n");
+	$self->expect(15,"\r\n\r\n");
+	$self->expect(10,"\r\n\r\n");
+
+	my $run = $self->before;
+
+	my @run = split(/\r\n/,$run);
+	my $new_run = "";
+
+	foreach my $i (@run) {
+		my $good = 1;
+		foreach my $a (@Conf::config_ignore) {
+			if ($i =~ $a) {
+				$good = 0;
+				}
+			}
+		if ($good > 0){
+			$new_run .= $i ."\n";
+			}
+		}
+	return $new_run;
+}
+
 
 # cl2190 | 2008-06-06 | Use nmap to query the device for open ports, and use
 # the most secure one according to the original design (I wish Perl had native 
 # enums...)
 sub get_login_method
 {
-    my $DEVICE = shift;
-	my @nmap_run = `$Conf::nmap -n -p 22,23 -P0 $DEVICE`; #|| Conf::writeto_log("Nmap failed");
+	my $DEVICE = shift;
+	my @nmap_run = `$Conf::nmap -n -p 22,23 -P0 $DEVICE`;
 
-    # cl2190 | 2008-06-06 | Presumably method 0 means "broken"
-    my $method = 0;
-
-	###########
-	# 1 = ssh
-	# 2 = telnet
-	###########
+	# 0 = no way in, 1 = SSH, 2 = Telnet. SSH wins if it's open.
+	my $method = 0;
 
 	foreach my $line (@nmap_run)
 	{
-		if ($line =~ /22.*open/)
+		if ($line =~ /^22\/tcp\s+open/)
 		{
 			Conf::writeto_log("$DEVICE - SSH detected as open");
 			$method = 1;
-			last;
+			last;    # stop here, or a later Telnet line would override SSH (from the 2016 version)
 		}
-		elsif ($line =~ /23.*open/)
+		elsif ($line =~ /^23\/tcp\s+open/)
 		{
 			Conf::writeto_log("$DEVICE - Telnet detected as open");
 			$method = 2;
-			print "###$method###\n";
 		}
 	}
-	
+
 	return $method;
 }
 
-
-# cl2190 | 2008-06-06 | Return passwords from file
 sub get_passwords_from_file {
 	my ($DEVICE) = @_;
     
 	open(PASS_LIST,$Conf::password_file) || die "can\'t open pass list" ;
     my @pass_list = <PASS_LIST>;
-
     close(PASS_LIST);
 
 	my @pass_raw;
 	
-	foreach my $line (@pass_list)
+	foreach my $line (@pass_list) 
 	{
 		if (($line !~ /^#/) and ($line !~ /^\n/)) {
 			chomp($line);
@@ -344,7 +339,7 @@ sub get_passwords_from_file {
 		my $enables = shift(@pass_raw);
 	
 		if ($DEVICE =~ /$reg/){
-			Conf::writeto_log("$DEVICE - $title - $username");
+			Conf::writeto_log("$DEVICE - Password type $title used");
 			return ($username,$logins,$enables);
 		}
 	}
@@ -416,6 +411,32 @@ sub ask_for_passwords
     return $results;
 }
 		
+sub get_log_string
+{
+    my ($self, $output, $cowsay) = @_;
+    my $returnString = "";
+    my $now = localtime();
+    
+    $cowsay = 0 if not defined($cowsay);
+    
+    my $device = *$self->{"name"};    
+    
+    # cl2190 | 2008-06-17 | This doesn't work because Perl complains it's
+    # uninitialised. The variable can be printed, presumably it's a reference
+    # or something that has to be dereference, but I don't know what syntax
+    # *$self means, so don't know how to undo it.
+    #$device = strip_domain($device);
+    
+    $returnString = "$device | $now | $output\n";
+    
+    if ($cowsay)
+    {
+        $returnString = `cowsay -W 79 \"$returnString\"`;
+    }
+    
+    return $returnString;
+}
+
 =head3 Output
 
 =over
@@ -530,6 +551,1243 @@ sub wait_for_prompt
     }
 }
 
+
+=head3 Files
+
+=over
+
+=item C<get_file_listing($startDirectory, $directoriesOnly)>
+
+This returns an array listing each file and files in sub-directories from the 
+starting directory (if no start directory is given, it will be all files 
+on C<flash:/>.
+
+By setting C<$directoriesOnly> to a true value, this will return directories
+only.
+
+=cut
+
+sub get_file_listing
+{
+    my ($self, $startDirectory, $dirsOnly) = @_;
+    
+    $startDirectory = "" if not defined($startDirectory);
+    $dirsOnly = 0 if not defined($dirsOnly) or $dirsOnly > 1;
+
+    my @dirOutputLines = $self->get_output("dir /all $startDirectory");
+    
+    my $dirSize = @dirOutputLines;
+    
+    my @files = ();
+    my @directories = ();
+    
+    my $directory;
+    
+    foreach my $line (@dirOutputLines)
+    {
+        # cl2190 | 2008-06-09 | Ignore useless lines
+        if ($line =~ m/^\s*$/ || $line =~ m/No files in/ || $line =~ m/bytes total/)
+        {
+            next;   
+        }
+        
+        if ($line =~ m/Directory of (\S*)/)
+        {
+            $directory = $1;
+            $directory =~ s|^(\w+)\:\/\/?|$1\:\/\/|;
+            
+            next;
+        }
+        
+        $line =~ m/^\s*\d+\s*(\S)/;
+        my $directoryFlag = $1;
+        
+        $line =~ m/\s*(\S*)\s*$/;
+        my $fileName = $1;
+        
+        # cl2190 | 2008-06-10 | Was this line a directory?
+        if ($directoryFlag eq "d")
+        {
+            push(@directories, $directory . $fileName);
+        }
+        else
+        {
+            push(@files, $directory . $fileName);
+        }
+    }
+    
+    if ($dirsOnly)
+    {
+        return @directories;
+    }
+    
+    # cl2190 | 2008-06-10 | Recurse through the directories to get the
+    # other files.
+    foreach my $directory (@directories)
+    {
+        my @directoryFiles = $self->get_file_listing($directory);
+        
+        foreach my $directoryFile (@directoryFiles)
+        {
+            push(@files, $directoryFile);
+        }
+    }
+    
+    return @files;
+}
+
+=item get_directories($startDirectory)
+
+Convienience function synonomous with C<get_file_listing($startDirectory, 1)>
+
+=cut
+
+sub get_directories
+{
+    my ($self, $startDirectory) = @_;
+
+    return $self->get_file_listing($startDirectory, 1);
+}
+
+=item C<get_empty_directories>
+
+Returns an array of all directories on the C<flash:/> file system that are 
+empty. This is particuarly useful for finding directories to delete (which 
+delete_empty_directories() will do for you!)
+
+=cut
+
+sub get_empty_directories
+{
+    my ($self) = @_;
+    
+    my @directories = $self->get_directories();
+    my @emptyDirectories;
+    
+    foreach my $directory (@directories)
+    {   
+        my $output = $self->get_output("dir /all $directory \n", $prompt);
+        
+        if ($output =~ m/No files in directory/)
+        {
+            push(@emptyDirectories, $directory);
+        }
+    }
+    
+    return @emptyDirectories;
+}
+
+
+=item delete_items(@filePaths)
+
+This will force delete all file paths given in C<@filePaths>. All paths
+should be specified in a manner understood by the Cisco firmware
+(such as anything returned from get_file_listing()).
+
+Currently, there is no code returned to indicate whether a deletion was
+successful. I shouldn't have to warn you about how destructive this
+function is.
+
+=cut
+
+# cl2190 | 2008-06-10 | FEATURE NEEDED: Be nicer than /f so you can get 
+# a return code back, and know what was *actually* deleted.
+sub delete_items
+{
+    my ($self, @items) = @_;
+    
+    foreach my $item (@items)
+    {
+        # cl2190 | 2008-06-10 | /f and /r will delete directories as well
+        # as files with the delete command.
+        $self->send("delete /f /r $item \n");
+        $self->expect(10, "?");
+        $self->send("\n");
+    }
+}
+
+=item C<delete_item($item)>
+
+Delete a single file/directory.
+
+=cut
+
+sub delete_item
+{
+    my ($self, $item) = @_;
+    
+    my @items = ($item);
+    
+    $self->delete_items(@items);
+}
+
+
+=item C<delete_empty_directories()>
+
+Deletes all directories with no files inside of them, regardless of where
+in the filesystem they are.
+
+=cut
+
+sub delete_empty_directories
+{
+    my ($self) = @_;
+    
+    $self->delete_items($self->get_empty_directories());
+}
+
+
+=item C<copy_file($startFileName, $endFileName>
+
+Copy a file from one place to another. The file can be a tftp server, just
+append C<tftp://> to the start file name. For example:
+
+    $session->copy_file("tftp://192.0.2.10/test.txt flash:/test.txt");
+
+=cut
+
+sub copy_file
+{
+    my ($self, $startFile, $destinationFile) = @_;
+    
+    $self->send("copy $startFile $destinationFile\n");
+    $self->expect(10, "?");
+    $self->send("\n");
+    # cl2190 | 2008-06-10 | High timeout, as could be a large file
+    my ($location, $error) = $self->expect(120, ($prompt, "confirm]"));
+    
+    if ($location eq "2")
+    {
+        # cl2190 | 2008-06-10 | Overwriting, needs confirm
+        $self->send("\n");
+        $self->expect(120, $prompt);
+    }
+    
+    if ($self->before() =~ m/Error/)
+    {
+        return 0;
+    }
+    
+    return 1;
+}
+
+
+=item C<read_file($fileName)>
+
+In scalar mode, returns the contents of the file as a string. In list mode,
+returns the contents of the file, each line as an element of the array.
+
+=cut
+
+sub read_file
+{
+    my ($self, $file) = @_;
+    
+    my $contents = $self->get_output("more $file", $prompt);
+    
+    return $contents;
+}
+
+
+=item C<get_file_size($fileName)>
+
+Returns the file size (in bytes) of the given file. Returns undef
+if the file wasn't found.
+
+=cut
+
+sub get_file_size
+{
+    my ($self, $file) = @_;
+    
+    my @dirListing = $self->get_output("dir /all $file");
+    
+    my $fileSize = undef;
+    
+    foreach my $line (@dirListing)
+    {
+        if ($line =~ m/^\s+\d+\s*\S*\s+(\d+)/)
+        {
+            $fileSize = $1;
+            last;
+        }
+    }
+    
+    return $fileSize;
+}
+
+
+=back
+
+=head3 System Status
+
+=over
+
+=item C<get_free_space()>
+
+Returns the free space (in bytes) on the flash:/ drive.
+
+=cut
+
+sub get_free_space
+{
+    my ($self) = @_;
+    
+    my $output = $self->get_output("dir");
+    
+    $output =~ m/(\d+) bytes free/;
+    
+    return $1;
+}
+
+
+=item C<get_image_pathname()>
+
+Returns the path of the file currently being used as the device's image.
+
+=cut
+
+# cl2190 | 2008-06-06 | Find the current image being used.
+# If in a subfolder, returns [subfolder]/[imagefilename]. 
+sub get_image_pathname
+{
+    my ($self) = @_;
+    
+    my $output = $self->get_output("show ver | inc image", $prompt);
+    
+    $output =~ m/System image file is \"(\S*)\"/;
+    my $imageFile =  $1;
+    
+    # cl2190 | 2008-06-11 | Rejigger the path name to look like flash://
+    $imageFile =~ s|^(\w*):/?|$1://|;
+    
+    return $imageFile;
+}
+
+
+=item C<get_image_filename()>
+
+Returns the name of the file, without the path (eg. removing flash:/).
+
+=cut
+
+sub get_image_filename
+{
+    my ($self) = @_;
+    
+    return $self->get_filename_from_pathname($self->get_image_pathname());
+}
+
+
+=item C<get_device_model()>
+
+Returns the model of the device, based on the firmware it's running. If
+the device is running c2950-i6k2l2q4-mz.121-22.EA11.bin, it returns
+"c2950".
+
+=cut
+
+sub get_device_model
+{
+    my ($self) = @_;
+    
+    my $imageFilename = $self->get_image_filename();
+    
+    $imageFilename =~ m/(\w+)-/;
+    
+    return $1;
+}
+
+
+=item C<backup_config()>
+
+Deletes all previous configuration backups, then backs up the running
+configuration of the device to a file following the Net Comms convention of 
+C<[device name]-YYMMDDa-cfg>. A file saved on 23rd January 2008 on 
+C<switch1.example.org> would be named C<switch1-080123a-cfg>.
+
+=cut
+
+sub backup_config
+{
+    my ($self) = @_;
+    
+    foreach my $file ($self->get_file_listing())
+    {
+        if ($file =~ m/-cfg$/)
+        {
+            $self->delete_item($file);
+        }
+    }
+    
+    my $date = strftime("%F",localtime);
+    my $name = *$self->{"name"};
+    $name =~ s/\.example\.org//;
+    $date =~ s/^20//;
+    $date =~ s/-//g;
+    
+    $self->copy_file("run", "$name-" . $date . "a-cfg");
+}
+
+
+=item C<get_cisco_interfaces()>
+
+Returns an array of arrays describing the remote hosts connected to.
+
+The array is a series of array references (which you might want to deref first)
+which has the structure
+C<($localInterface, $remoteInterface, $arrayReferenceToHostList)>. The 
+host list is itself an array reference, as there could be many hosts
+connected on the same local/remote interface.
+
+If this is all a bit confusing (which it is to me!), check the
+example below for details of how to extract this data properly.
+
+Usage example:
+
+    my @results = $sess->get_cisco_interfaces();
+
+    foreach my $arrayRef (@results)
+    {
+        my ($localInterface, $remoteInterface, $hostsArrayRef) = @$arrayRef;
+        print "Local: $localInterface, Remote: $remoteInterface Hosts: ";
+
+        foreach my $host (@$hostsArrayRef)
+        {
+            print "$host ";
+        }
+
+        print "\n";
+    }
+
+=cut
+
+
+# cl2190 | 2008-06-20 | This has been modified to deal with interfaces
+# that are reported as being connected to more than one device.
+# There is an assumption that if this occurs, the local and remote interfaces
+# are the same.
+sub get_cisco_interfaces
+{
+    my ($self) = @_;
+    
+    my @output = $self->get_output("show cdp neighbors");
+
+    my $hostName = "";
+    
+    my %localInterfaceHosts;
+    my %localInterfaceRemoteInterfaces;
+    
+    my @results;
+    
+    foreach my $line (@output)
+    {
+        if ($line =~ m/^(\S+)/)
+        {
+            $hostName = $1;
+        }
+        
+        if ($line =~ m/((Fas|Gig|Ten)\s*[\d\/]+).*(((Fas|Gig|Ten)\s*[\d\/]+)|(\s\s\d*))\s*$/)
+        #if ($line =~ m/((Fas|Gig|Ten)\s*[\d\/]+).*(((Fas|Gig|Ten)\s*[\d\/]+))\s*$/)
+        {
+            my $localInterface = $self->get_interface_short_form($1);
+            my $remoteInterface = $self->get_interface_short_form($3);
+            
+            $localInterfaceRemoteInterfaces{$localInterface} = $remoteInterface;
+            
+            my @hosts = ();
+            
+            if (defined($localInterfaceHosts{$localInterface}))
+            {
+                my $arrayRef = $localInterfaceHosts{$localInterface};
+                @hosts = @$arrayRef
+            }
+            
+            push(@hosts, $hostName);
+            $localInterfaceHosts{$localInterface} = \@hosts;
+        }
+    }
+    
+    while (my ($localInterface, $hostsArrayRef) = each(%localInterfaceHosts)) 
+    {
+        my @array = ($localInterface, $localInterfaceRemoteInterfaces{$localInterface}, $hostsArrayRef);
+        push(@results, \@array);
+    }
+    
+    return @results;
+}
+
+=item C<get_interface_vlans>
+
+Returns a list of vlans the interface is on. Usually this will be an array
+of length 1, but a trunk port will return more results.
+
+Returns undef is the VLAN is "unassigned".
+
+=cut
+
+sub get_interface_vlans
+{
+    my ($self, $interface) = @_;
+    
+    my @output = $self->get_output("show interface status | inc $interface");
+    
+    my $vlan;
+    
+    if ($output[0] =~ m/^Po\d+/)
+    {
+        $output[0] =~ m/(\S+)\s+\S+\s+\S+\s*$/;
+        $vlan = $1;
+    }
+    else
+    {           
+        $output[0] =~ m/(\S+)\s+\S+\s+\S+\s+(\S+|Not Present)\s*$/;
+        $vlan = $1;
+    }
+    
+    if ($vlan eq "trunk")
+    {
+        return $self->get_trunk_vlans($interface);
+    }
+    
+    if ($vlan eq "unassigned")
+    {
+        return undef;
+    }
+    
+    return ($vlan);
+}
+
+#Had to edit the original function, as it wasn't matching the correct section of the line.
+#If you match word-white_space-digit-white_space-word you can correctly match the vlan.
+#Then mop up the rest with trunk and unassigned.
+sub get_interface_vlans_2
+{
+  my ($sess, $interface) = @_;
+    
+    my @output = $sess->get_output("show interface status | inc ^$interface");
+    
+    my $vlan;
+    
+    if ($output[0] =~ m/\w+\s+(\d+)\s+\w+/)
+    {
+    	$vlan = $1;
+    }
+    
+    if ($output[0] =~ m/trunk/)
+    {
+    	$vlan = 'trunk';
+    }
+   
+    if ($output[0] =~ m/unassigned/)
+    {
+        $vlan = 'unassigned'
+    }
+    
+    return ($vlan);
+}
+=item C<get_trunk_vlans($interface)>
+
+In list context, returns an array of numbers, each one specifying a VLAN
+the given interface is connected to.
+
+In scalar context, returns a comma-delimited list of numbers.
+
+Returns undef if the interface is not a trunk.
+
+=cut
+
+sub get_trunk_vlans
+{
+    my ($self, $interface) = @_;
+
+    my $output = $self->get_output("show interface $interface trunk");
+
+    # cl2190 | 2008-06-13 | Sorry about the huge regex
+    $output =~ m/management domain\s*\S+\s+(\S*)/;
+    
+    my $vlans = $1;
+    my @returnArray;
+    
+    if (lc($vlans) eq "none")
+    {
+        return undef;
+    }
+    else
+    {
+        if (wantarray())
+        {
+            my @vlanArray = split(/,/, $vlans);
+            
+            foreach my $v (@vlanArray)
+            {
+                if ($v =~ m/(\d+)-(\d+)/)
+                {
+                    my $startNumber = $1;
+                    my $endNumber = $2;
+                    
+                    for (my $i = $startNumber; $i <= $endNumber; $i++)
+                    {
+                        push(@returnArray, $i);
+                    }
+                }
+                else
+                {
+                    push(@returnArray, $v);
+                }
+            }
+                            
+            return @vlanArray;
+        }
+        else
+        {
+            return $vlans;
+        }
+    }
+}
+
+
+=item C<get_interfaces()>
+
+Returns a list of all the interfaces. Excludes port channel interfaces.
+
+=cut
+
+sub get_interfaces
+{
+    my ($self) = @_;
+    
+    my @interfaces;
+    
+    my @output = $self->get_output("show interface status");
+    
+    foreach my $line (@output)
+    {
+        if ($line !~ m/^Port/ && $line !~ m/^\s*$/) #&& $line !~ m/^Po\d+/)
+        {
+            $line =~ m/^(\S+)/;
+            push(@interfaces, $1);
+        }
+    }
+    
+    return @interfaces;
+}
+
+
+=item C<set_interface_description($interface, $description)>
+
+Set the description of an interface to the given string.
+
+=cut
+
+sub set_interface_description
+{
+    my ($self, $interface, @description) = @_;
+    
+    $self->send("configure terminal\n");
+    $self->expect(10, $prompt);
+    $self->send("interface $interface\n");
+    $self->expect(10, $prompt);
+    $self->send("no description\n");
+    $self->expect(10, $prompt);
+    $self->send("description @description\n");
+    $self->expect(10, $prompt);
+    $self->send("end\n");
+    $self->expect(10, $prompt);
+}
+
+
+=item C<get_interface_description($interface)>
+
+Returns the description of the interface.
+
+=cut
+
+sub get_interface_description
+{
+    my ($self, $interface) = @_;
+    
+    $interface = $self->get_interface_short_form($interface);
+    
+    my $output = $self->get_output("show run int $interface");
+    
+    $output =~ m/description (.*)/;
+    
+    my $result = $1;
+    
+    # cl2190 | 2008-06-12 | Remove trailing white space
+    $result =~ s/\s+$//;
+    
+    return $result;
+}
+
+
+=item get_trunk_ports()
+
+Returns a list of the I<active> trunk ports on the switch.
+
+=cut
+
+
+sub get_trunk_ports
+{
+    my ($self) = @_;
+
+    my @output = $self->get_output("show interface status | inc trunk");
+
+    my @trunks;
+
+    foreach my $line (@output)
+    {
+        $line =~ m/^(\S+)\s+/;
+
+        push(@trunks, $1);
+    }
+
+    return @trunks;
+}
+
+=item C<get_unused_ports()>
+
+Returns a list of ports that have had 0 output and 0 input packets.
+
+Not too useful unless you call get_uptime() to know how long the switch has
+been going for.
+
+=cut
+
+sub get_unused_ports
+{
+    my ($self) = @_;
+    
+    my @output = $self->get_output("show int");
+    
+    my @unusedPorts;
+    my $currentInterface;
+    my $packetsIn = -1;
+    my $packetsOut = -1;
+    
+    foreach my $line (@output)
+    {
+        if ($line =~ m/^(Fast|Gigabit)Ethernet([\w\/]+)/)
+        {
+            if ($currentInterface && $packetsIn == 0 && $packetsOut == 0)
+            {
+                push(@unusedPorts, $currentInterface);
+            }
+            
+            my $shortInterface = substr($1, 0, 2);
+            $currentInterface = $shortInterface . $2;
+            
+            $packetsIn = -1;
+            $packetsOut = -1;
+        }
+        
+        if ($line =~ m/(\d+) packets in/)
+        {
+            $packetsIn = $1;
+        }
+        
+        if ($line =~ m/(\d+) packets out/)
+        {
+            $packetsOut = $1;
+        }
+   }
+   
+    # cl2190 | 2008-08-15 | Clean up
+    if ($currentInterface && $packetsIn == 0 && $packetsOut == 0)
+    {
+        push(@unusedPorts, $currentInterface);
+    }
+    
+    return @unusedPorts;
+}
+
+
+=item is_configured_trunk_port($interface)
+
+Returns true if an interface is configured to be a trunk (not necessarily active).
+
+=cut
+
+sub is_configured_trunk_port
+{
+    my ($self, $interface) = @_;
+    
+    my $output = $self->get_output("show run int " . $self->get_interface_short_form($interface));
+    
+    if ($output =~ m/switchport mode trunk/ && $output =~ m/switchport mode access/)
+    {
+        return undef;
+    }
+    elsif ($output =~ m/trunk/ )
+    {
+        return 1;
+    }
+    
+    # cl2190 | 2008-06-26 | Cisco switch will auto-negociate to trunk mode
+    # Colleague: "If you like, it's not exactly right, but..."
+    return 0;
+}
+
+=item is_active_trunk_port($interface)
+
+Returns true if an interface is actively trunking.
+
+=cut
+
+sub is_active_trunk_port
+{
+    my ($self, $interface) = @_;
+    
+    my $output = $self->get_output("show interface status | inc " . $self->get_interface_short_form($interface) . " ");
+    
+    if ($output =~ m/trunk/)
+    {
+        return 1;
+    }
+    
+    return 0;
+}
+
+=item is_trunk_port($interface)
+
+Returns true if an interface is a actively trunking (ie. synonymous with
+is_active_trunk_port($interface))
+
+=cut
+
+sub is_trunk_port
+{
+    my ($self, $interface) = @_;
+    
+    return $self->is_active_trunk_port($interface);
+}
+
+=item get_wireless_ports()
+
+Returns a list of all interfaces connected to a WAP.
+
+=cut
+
+sub get_wireless_ports
+{
+    my ($self) = @_;
+    
+    my @output = $self->get_output("show cdp neighbors");
+    
+    my @ports;
+    
+    foreach my $line (@output)
+    {
+        if ($line =~ m/\s*(\S+ \S+)\s+\S+\s+AIR/)
+        {        
+            push(@ports, $self->get_interface_short_form($1));
+        }
+    }
+
+    return @ports;
+}
+
+=item is_wireless_port($interface)
+
+Returns true if the given interface is connected to a WAP.
+
+=cut
+
+sub is_wireless_port
+{
+    my ($self, $interface) = @_;
+    
+    $interface = $self->get_interface_short_form($interface);
+    
+    my @ports = $self->get_wireless_ports();
+    
+    if (grep {$_ eq $interface} @ports) 
+    {
+        return 1;
+    }
+    
+    return 0;
+}
+
+
+=item C<is_disabled_port($interface)>
+
+Returns true if the port is disabled.
+
+=cut
+
+sub is_disabled_port
+{
+    my ($self, $interface) = @_;
+    
+    $interface = $self->get_interface_short_form($interface);
+    
+    my $output = $self->get_output("show interface status | inc $interface ");
+    
+    if ($output =~ m/disabled/)
+    {
+        return 1;
+    }
+    
+    return 0;
+}
+
+=item C<get_disabled_ports()>
+
+Returns a list of all disabled ports.
+
+=cut
+
+sub get_disabled_ports
+{
+    my ($self, $interface) = @_;
+
+    my @output = $self->get_output("show interface status | inc disabled");
+    
+    my @disabledPorts;
+    
+    foreach my $line (@output)
+    {
+        $line =~ m/^(\S+)/;
+        
+        push (@disabledPorts, $1);
+    }
+    
+    return @disabledPorts;
+}
+    
+=item C<get_mac_address_interfaces($lowerThreshold, $upperThreshold, $includeTrunkPorts, $includeWirelessPorts)>
+
+Returns a list of interfaces that have multiple MAC addresses defined to them,
+including active trunk ports or wireless ports.
+
+You can exclude active trunk ports and/or wireless ports by passing false values to
+the arguments.
+
+The upper threshold and lower threshold filter out interfaces based on
+how many MAC addresses are connected to it.
+
+Upper default is 99999
+Lower default is 0
+
+
+
+=cut
+
+sub get_mac_address_interfaces
+{
+    my ($self, $lowerThreshold, $upperThreshold, $includeTrunkPorts, $includeWirelessPorts) = @_;
+
+    my %seenPorts;
+
+    $includeTrunkPorts = 1 if !defined($includeTrunkPorts);
+    $includeWirelessPorts = 1 if !defined($includeWirelessPorts);
+    $upperThreshold = 99999 if !defined($upperThreshold);
+    $lowerThreshold = 0 if !defined($lowerThreshold);
+
+    my @interfaceList = $self->get_interfaces();
+
+    foreach my $i (@interfaceList)
+    {
+        $seenPorts{$i} = 0;
+    }
+
+    my @output = $self->get_output("show mac address-table");
+
+    foreach my $line (@output)
+    {        
+        $line =~ m/^\s*\S+\s+\S+\s+\S+\s+(\S+)/;
+
+        my $port = $1;
+
+        if (defined($port) && $port ne "CPU" && defined($seenPorts{$port}))
+        {
+            $seenPorts{$port} = $seenPorts{$port} + 1;
+        }
+    }
+
+    while (my ($key, $value) = each(%seenPorts))
+    {
+        if ($value > $upperThreshold || $value < $lowerThreshold ||
+            ($self->is_wireless_port($key) && !$includeWirelessPorts) ||
+            ($self->is_active_trunk_port($key) && !$includeTrunkPorts))
+        {
+            delete($seenPorts{$key});
+        }
+    }
+
+    return %seenPorts;
+}
+
+
+=item C<enable_mac_filtering($interface)>
+
+Turns on MAC filtering for a given interface.
+
+=cut
+
+sub enable_mac_filtering
+{
+    my ($self, $interface, $threshold, $prefix) = @_;
+    
+    if(!defined($prefix))
+    {
+        $prefix = "";
+    }
+    else
+    {
+        $prefix .= " ";
+    }
+    
+    # cl2190 | 2008-06-26 | Colleague: "You can't break anything if it's this high"
+    $threshold = 255 if not defined($threshold);
+    
+    $self->send("configure terminal\n");
+    $self->expect(10, $prompt);
+    $self->send("int $interface\n");
+    $self->expect(10, $prompt);
+    $self->send($prefix . "switchport port-security\n");
+    $self->expect(10, $prompt);
+    $self->send($prefix . "switchport port-security aging time 20\n");
+    $self->expect(10, $prompt);
+    $self->send($prefix . "switchport port-security violation restrict\n");
+    $self->expect(10, $prompt);
+    $self->send($prefix . "switchport port-security max $threshold\n");
+    $self->expect(10, $prompt);
+    $self->send("end\n");
+    $self->expect(10, $prompt);
+}
+
+=item C<disable_mac_filtering($interface)>
+
+Disable MAC filtering for a given interface.
+
+=cut
+
+sub disable_mac_filtering
+{
+    my ($self, $interface, $threshold) = @_;
+
+    $self->enable_mac_filtering($interface, $threshold, "no");
+}
+
+
+=item C<deploy_firmware($firmwareLocation, $force)>
+
+Deploys a new firmware by copying it from the location (can be a TFTP server),
+checking it's valid for the device, then booting from it. The old firmware
+file is left behind.
+
+Because this function cannot query for the size of a file before it's copied
+across, it should usually be preceeded by a check to C<get_free_space> to
+make sure there's enough for the copy to succeed (otherwise it will fail
+after a long timeout).
+
+A file is deemed valid if the first characters before the hyphen match the
+current firmware. A current firmware of C<c2960-oldfirmware.bin> and a new
+one of <c2960-newfirmware.bin> will match, but C<c3620-oldfirmware.bin> will
+not allow <c2960-newfirmware.bin> to be installed. If you want to force the
+install BECAUSE YOU'RE REALLY REALLY SURE THE NEW FIRMWARE MATCHES THE DEVICE
+you can do so by setting the C<$force> parameter to true. You should almost
+always never set this value.
+
+=cut
+
+sub deploy_firmware
+{
+    my ($self, $firmwareLocation, $force) = @_;
+    
+    my $currentFirmware = $self->get_image_filename();
+    my $newFirmware = $self->get_filename_from_pathname($firmwareLocation);
+    
+    $currentFirmware =~ m/^(\w+)-/;
+    my $currentFirmwareDevice = $1;
+    
+    $newFirmware =~ m/^(\w+)-/;
+    my $newFirmwareDevice = $1;
+    
+    if ($currentFirmwareDevice ne $newFirmwareDevice)
+    {
+        print $self->get_log_string("Firmwares don't match ($currentFirmwareDevice against $newFirmwareDevice), won't apply without force.");
+        return 0;
+    }
+    
+    if (!$self->copy_file($firmwareLocation, "flash:/$newFirmware"))
+    {
+        print $self->get_log_string("Firmware could not be copied to device");
+        return 0;
+    }
+    
+    $self->send("configure terminal\n");
+    $self->expect(10, $prompt);
+    $self->send("boot system flash:/$newFirmware\n");
+    $self->expect(10, $prompt);
+    $self->send("end\n");
+    $self->expect(10, $prompt);
+}
+
+=back
+
+=head3 Miscellaneous Conveniences
+
+=over
+
+=item C<get_uptime>
+
+Returns uptime as a string (like "4 days, 3 weeks, 2 hours, 11 minutes").
+
+=cut
+
+sub get_uptime
+{
+    my ($self) = @_;
+    
+    my $output = $self->get_output("show ver");
+    
+    $output =~ m/uptime is ([\w ,]+)/g;
+    
+    return $1;
+}
+    
+=item C<get_contact_information>
+
+Get the contact information for the device.
+
+=cut
+
+sub get_contact_information
+{
+    my ($self) = @_;
+    
+    my $output = $self->get_output("show snmp contact");
+    
+    chomp($output);
+    
+    return $output;
+}
+
+
+=item C<get_device_location>
+
+Get the location information for the device.
+
+=cut
+
+sub get_device_location
+{
+    my ($self) = @_;
+    
+    my $output = $self->get_output("show snmp location");
+    
+    chomp($output);
+    
+    return $output;
+}
+
+=item C<set_snmp_contact_location($contact, $location)>
+
+Set the description of an interface to the given string.
+
+=cut
+
+sub set_snmp_contact_location
+{
+    my ($self, $contact, $location) = @_;
+    
+    $self->send("configure terminal\n");
+    $self->expect(10, $prompt);
+    $self->send("snmp-server contact $contact\n");
+    $self->expect(10, $prompt);
+    $self->send("snmp-server location $location\n");
+    $self->expect(10, $prompt);
+    $self->send("end\n");
+    $self->expect(10, $prompt);
+}
+
+
+=item C<strip_domain($hostname)>
+
+Strips out the .example.org or cisco.com from a host name, returning the
+short version.
+
+=cut
+
+sub strip_domain
+{
+    my ($self, $string) = @_;
+    
+    $string =~ s/\.example\.org//;
+    $string =~ s/.cisco.com//;
+        
+    return $string;
+}
+
+=item get_interface_short_form($interface)
+
+Returns the short form of the interface.
+
+If the interface is "Fas 0/23", returns "Fa0/23", as you would see in the
+staus output.
+
+=cut
+
+sub get_interface_short_form
+{
+    my ($self, $interface) = @_;
+    
+    $interface = ucfirst($interface);
+    
+    # cl2190 | 2008-06-12 | Remove white space
+    $interface =~ s/\s+//;
+    
+    # cl2190 | 2008-06-12 | Only two characters at the beginning
+    $interface =~ s/^(([A-Za-z]){2})[A-Za-z]*/$1/;
+    
+    return $interface;
+}
+
+
+=item get_filename_from_pathname($pathname)
+
+Returns the filename from a path. eg: flash:test1/test2/file.txt returns
+C<file.txt>.
+
+=cut
+
+sub get_filename_from_pathname
+{
+    my ($self, $pathname) = @_;
+    
+    $pathname =~ m/([\w\-\.]+)$/;
+    
+    return $1;
+}
+
+
+=item save()
+
+Saves any changes to the switch (does a C<write> in CISCO lingo)
+
+=cut
+
+sub save
+{
+    my ($self) = @_;
+    
+    $self->get_output("write mem");
+}
+
+=back
+
+=head2 Authors
+
+Original author: cl2190.
+
+=cut
+
+# Short forms of device and ACL names, used in reports (from the 2016 version)
 sub short_host {
     my $short_host_form;
     ($short_host_form) = @_;
@@ -566,3 +1824,4 @@ sub acl_number {
     return $acl_name;
 }
 
+1;

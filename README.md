@@ -1,8 +1,8 @@
 # Cisco_mod
 
-A Perl module for scripting Cisco devices over the CLI. It logs in over SSH or Telnet, tries a list of login and enable passwords until one works, runs commands and hands back their output, and logs every session. The older, fuller versions also back up configs, push firmware, and query and change ports, VLANs and SNMP details.
+A Perl module for scripting Cisco devices over the CLI. It logs in over SSH or Telnet, tries a list of login and enable passwords until one works, runs commands and hands back their output, and logs every session. It also backs up configs, manages files on flash, pushes firmware, and queries and changes ports, VLANs, port security and SNMP details.
 
-The versions here date from 2008 to 2016. Comments tagged `cl2190` are from the original author. The files have been anonymised: host names, addresses, paths and people's names are replaced with placeholders such as `switch1.example.org`, `192.0.2.10` and `/path/to/Cisco_mod`, and every password file is empty. There are no caller scripts here, only the module, its config and example input files.
+`CISCO.pm` combines the versions written between 2008 and 2016 into one file (see [History](#history)). Comments tagged `cl2190` are from the original author. The files are anonymised: host names, addresses and paths are placeholders such as `switch1.example.org`, and `password_file` is empty. There are no caller scripts here, only the module, its settings and example input files.
 
 ## How it works
 
@@ -27,13 +27,13 @@ flowchart LR
 
 1. **Choose a method.** `get_login_method()` runs `nmap -n -p 22,23 -P0` against the device. SSH (port 22) wins if it's open; Telnet (port 23) is the fallback; if neither is open the device is skipped and logged as "no means to connect".
 2. **Find credentials.** If the caller didn't pass a username and password lists, `get_passwords_from_file()` reads `password_file` and uses the first entry whose regex matches the device name (see [Password file](#password-file)). `ask_user_for_authentication()` is the interactive alternative: it prompts for a username and lists of passwords with echo turned off, so nothing has to be stored.
-3. **Log in.** `login()` waits a few seconds at a time for one of: `assword:`, `sername`, `yes/no` (a new SSH host key, answered `yes`), `continue` (answered with a space), or a `>` or `#` prompt. At each password prompt it sends the next password in the list; when the list runs out it closes the session and logs "no more login passwords".
-4. **Enable.** `enable()` sends `enable` at a `>` prompt and works through the enable passwords the same way, until it sees `#`.
+3. **Log in.** `login()` waits up to 4 seconds at a time for one of: `assword:`, `sername`, `yes/no` (a new SSH host key, answered `yes`), `continue` (answered with a space), or a `>`, `> ` or `#` prompt. At each password prompt it sends the next password in the list; when the list runs out it closes the session and logs "no more login passwords".
+4. **Enable.** `enable()` sends `enable` at a `>` prompt and works through the enable passwords the same way, until it sees `#`. A device that logs straight in at `#` skips this.
 5. **Prepare the terminal.** `terminal length 0` stops `--More--` paging, so whole command outputs come back at once.
 6. **Run commands.** `get_output($command)` sends a command, waits for it to be echoed back (which proves it arrived intact; this is why PTY echo must stay on), then collects everything up to the next `#` prompt. It returns a string in scalar context or one line per element in list context. If `--More--` appears anyway, it keeps pressing space and joining the pages.
 7. **Log out.** `logout()` sends `logout` and `exit` and waits for the connection to close, forcing a hard close if needed so the device isn't left waiting for a timeout.
 
-Every step is written to a session log with a timestamp and the device name (`Conf::writeto_log`), so a run over hundreds of devices records which ones connected, how, and where any failed.
+Every step is written to `session_log.txt` with a timestamp and the device name (`Conf::writeto_log`), so a run over hundreds of devices records which ones connected, how, and where any failed. The log is in `.gitignore`.
 
 ## Example
 
@@ -42,8 +42,8 @@ use lib '/path/to/Cisco_mod';
 use CISCO;
 
 foreach my $device (qw(switch1.example.org switch2.example.org)) {
-    my $session = CISCO->quick_login($device) or next;      # credentials from password_file
-    my $version = $session->get_output("show version");     # whole output as a string
+    my $session = CISCO->quick_login($device) or next;        # credentials from password_file
+    my $version = $session->get_output("show version");       # whole output as a string
     my @cdp     = $session->get_output("show cdp neighbors"); # one line per element
     print "$device\n$version";
     $session->logout();
@@ -52,17 +52,18 @@ foreach my $device (qw(switch1.example.org switch2.example.org)) {
 
 Credentials can also be passed directly, as comma-separated lists to try in order: `CISCO->quick_login($device, $username, "pass1,pass2", "enable1,enable2")`.
 
-## Configuration: `Conf.pm`
+## Settings: `Conf.pm`
 
-| Setting | Meaning |
-|---|---|
-| `$nmap`, `$ssh`, `$telnet`, `$shell` | Paths to the tools the module runs |
-| `$password_file` | Where the credentials file lives |
-| `$log` | The session log, appended to on every run. Comment it out for no log |
-| `@config_ignore` | Lines dropped from `getconfig()` output, such as "Last configuration change" and NTP `clock-period`, so two config pulls only differ when the config really changed |
-| `$threads` | Parallel sessions for caller scripts (10). Not used inside the module |
+| Setting | Default | Meaning |
+|---|---|---|
+| `$nmap` | First of `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, else `nmap` on `PATH` | Port check before connecting |
+| `$ssh`, `$telnet`, `$shell` | `/usr/bin/ssh`, `/usr/bin/telnet`, `/bin/bash` | Tools the module runs |
+| `$password_file` | `password_file` next to `Conf.pm` | Credentials |
+| `$log` | `session_log.txt` next to `Conf.pm` | Session log, appended to on every run. Set to `undef` for no log |
+| `@config_ignore` | Five patterns | Lines dropped from `getconfig()` output, such as "Last configuration change" and NTP `clock-period`, so two config pulls only differ when the config really changed |
+| `$threads` | 10 | Parallel sessions for caller scripts. Not used inside the module |
 
-Paths are set to `/path/to/Cisco_mod`, in `Conf.pm` and in the `use lib` line at the top of `CISCO.pm`. Change both to where the repo lives.
+`CISCO.pm` finds `Conf.pm` in its own folder, so nothing needs editing if the repo moves.
 
 ## Password file
 
@@ -72,55 +73,66 @@ Paths are set to `/path/to/Cisco_mod`, in `Conf.pm` and in the `use lib` line at
 Title, for the log           e.g. Core routers
 Regex matched against the device name
 Username
-Login passwords
+Login passwords, comma-separated
 Enable passwords, comma-separated
 ```
 
-The first entry whose regex matches the device wins, so put specific patterns before general ones. Lines starting with `#` and blank lines are skipped, so a deliberately empty value needs a placeholder such as `""`. (The original file's header comment said four lines per entry; the code reads five.)
+The first entry whose regex matches the device wins, so put specific patterns before general ones. Lines starting with `#` and blank lines are skipped, so a deliberately empty value needs a placeholder such as `""`.
 
-**Every `password_file*` in this repo is empty, including the one inside `Cisco-mod.zip`.** Create your own locally and keep it out of git.
+**The `password_file` in this repo is empty.** Fill it in locally and don't commit it.
 
 ## Input files
 
 | File | Format | Used for |
 |---|---|---|
-| `host_list`, `host_list2`, `host_list3`, `host_list_test`, `ise_host_list`, `archive/work-2010/all-hosts.txt` | One device name or IP per line (examples only) | The devices a caller script loops over |
+| `host_list` | One device name or IP per line (examples) | The devices a caller script loops over |
 | `commands_list` | One command per line (for example `show cdp ne`) | Commands to run on every device |
 | `host_commands.csv` | `device,command` per line | A specific command per device |
 
 ## Functions
 
-**In every version (the 2016 `CISCO.pm` has only these):** `quick_login`, `logout`, `get_output`, `wait_for_prompt`, `ask_user_for_authentication`, plus `short_host`, `short_acl` and `acl_number`, which shorten device and ACL names for reports.
-
-**Only in the 2009 to 2013 versions** (`CISCO2.pm`, `CISCO_ORIG.pm`, `CISCO.pm.old`, `CISCO.pm~`, and `archive/work-2010/`):
-
 | Area | Functions | What they do |
 |---|---|---|
-| Config | `getconfig`, `backup_config`, `save` | `show run` with the `@config_ignore` lines removed; copy the running config to a dated file on the device's flash (`<name>-<yymmdd>a-cfg`); `write mem` |
+| Sessions | `quick_login`, `logout`, `get_output`, `wait_for_prompt`, `ask_user_for_authentication` | Connect, run commands, disconnect (see [How it works](#how-it-works)) |
+| Config | `getconfig`, `backup_config`, `save` | `show run` with the `@config_ignore` lines removed; copy the running config to a dated file on flash (`<name>-<yymmdd>a-cfg`); `write mem` |
 | Files and flash | `get_file_listing`, `get_directories`, `copy_file`, `read_file`, `delete_item(s)`, `delete_empty_directories`, `get_file_size`, `get_free_space` | Manage files on flash, answering the overwrite and confirm prompts |
 | Firmware | `get_image_pathname`, `get_image_filename`, `deploy_firmware` | Find the running image, check the new one is the same family, copy it to flash |
 | Ports and VLANs | `get_interfaces`, `get_unused_ports`, `get_trunk_ports`, `is_trunk_port`, `get_disabled_ports`, `get_wireless_ports`, `get_interface_vlans`, `get_trunk_vlans`, `get/set_interface_description` | Read `show int` and the running config to classify every port |
 | Port security | `get_mac_address_interfaces`, `enable_mac_filtering`, `disable_mac_filtering` | Turn port security on or off for an interface (`switchport port-security`, 20-minute aging) |
 | Device facts | `get_device_model`, `get_uptime`, `get_contact_information`, `get_device_location`, `set_snmp_contact_location` | Read the model and uptime; read or set the SNMP contact and location |
+| Names | `strip_domain`, `get_interface_short_form`, `short_host`, `short_acl`, `acl_number` | Shorten host, interface and ACL names for reports |
 
-`ciscoDoc.html` is the module's own documentation (its POD comments rendered as HTML) for the connection and output functions.
+`ciscoDoc.html` is the original documentation (the module's POD comments rendered as HTML) for the connection and output functions.
 
-## Versions
+## History
 
-| File | Date | Notes |
-|---|---|---|
-| `CISCO.pm~` | 2009 | Editor backup |
-| `CISCO.pm.20100203a` (archive) | 2010 | Dated copy |
-| `CISCO2.pm` = `archive/work-2010/CISCO.pm` | 2011 | Identical files |
-| `CISCO.pm.old` | 2012 | |
-| `CISCO_ORIG.pm` | 2013 | Full module |
-| `Cisco-mod.zip` | 2013 to 2014 | Snapshot: a trimmed `CISCO.pm`, `Conf.pm`, a test host list, empty `password_file` |
-| `CISCO.pm`, `Conf.pm` | 2016 | Latest: connection and output only |
+On 2026-11-28 seven copies of the module, from 2009 to 2016, were combined into the one `CISCO.pm`. They are all in this repo's first commit.
 
-**Known quirk in the 2016 version:** `login()` splits the login passwords on new lines instead of commas, so a comma-separated list is sent as one password. The older versions split on commas. Change `split(/\n/, ...)` to `split(/,/, ...)` in `login()` to fix it.
+| Version | What it was |
+|---|---|
+| 2009 to 2010 (`CISCO.pm~`, a dated copy) | The full module |
+| 2011 (`CISCO2.pm`) | A branch that could read an encrypted password file (Blowfish, via `Crypt::CBC`) and forced SSH. Its hard-coded key was removed before publishing |
+| 2012 to 2013 (`CISCO.pm.old`, `CISCO_ORIG.pm`) | The full module, last updated. **Used as the base** |
+| 2013 to 2016 (a zip snapshot, then `CISCO.pm`) | Only the connection and output functions, with better prompt handling |
+
+What the combined file takes from each, and what it fixes:
+
+| Change | From |
+|---|---|
+| Every function from the full module | 2013 |
+| `login()` and `enable()` recognise `> ` and `#` prompts, so devices that log straight in at `#` or use a different prompt don't hang; 4-second waits | 2016 |
+| SSH is chosen whenever port 22 is open. Before, a device with both ports open got Telnet, because nmap lists port 23 after 22 | 2016 |
+| `logout()` also sends `exit` | 2016 |
+| `short_host`, `short_acl`, `acl_number` | 2016 |
+| Login passwords split on commas, as documented (the 2016 version split on new lines, so a list was sent as one password) | Fix |
+| Telnet sessions now get their username and passwords (every earlier version stored them only for SSH) | Fix |
+| Finds `Conf.pm` and `password_file` in its own folder instead of a hard-coded path; logging can be turned off cleanly | Fix |
+| The encrypted password file support and its key are left out | Dropped |
+
+The combined module was checked with `perl -c` and run against a simulated device: a wrong then a right login password, an enable password, a `show` command and a logout. It hasn't been run against real hardware since 2016.
 
 ## Requirements
 
-- Perl 5 with the `Expect` module (`cpanm Expect`) and `POSIX`.
-- `nmap`, `ssh` and `telnet` at the paths in `Conf.pm`. Modern macOS no longer ships `telnet`; `brew install telnet` if any devices still need it.
+- Perl 5 with the `Expect` module (`cpanm Expect`).
+- `nmap` and `ssh`, plus `telnet` for devices without SSH (modern macOS no longer ships it: `brew install telnet`).
 - Devices that accept SSH with password login. Legacy IOS may need older key exchange and cipher options in `~/.ssh/config`.
