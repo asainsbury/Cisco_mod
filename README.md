@@ -2,7 +2,7 @@
 
 A Perl module for scripting Cisco devices over the CLI. It logs in over SSH or Telnet, tries a list of login and enable passwords until one works, runs commands and hands back their output, and logs every session. It also backs up configs, manages files on flash, pushes firmware, and queries and changes ports, VLANs, port security and SNMP details.
 
-`CISCO.pm` combines the versions written between 2008 and 2016 into one file (see [History](#history)). Comments tagged `cl2190` are from the original author. The files are anonymised: host names, addresses and paths are placeholders such as `switch1.example.org`, and `password_file` is empty. There are no caller scripts here, only the module, its settings and example input files.
+Co-developed by Network Services, Information Services, at the University of Bristol (see [Credits](#credits)). `CISCO.pm` combines the versions written between 2008 and 2016 into one file (see [History](#history)). Host names, addresses and paths are replaced with placeholders such as `switch1.example.org`, and `password_file` is empty. There are no caller scripts here, only the module, its settings and example input files.
 
 ## How it works
 
@@ -103,6 +103,17 @@ The first entry whose regex matches the device wins, so put specific patterns be
 | Names | `strip_domain`, `get_interface_short_form`, `short_host`, `short_acl`, `acl_number` | Shorten host, interface and ACL names for reports |
 
 `ciscoDoc.html` is the original documentation (the module's POD comments rendered as HTML) for the connection and output functions.
+
+## Credits
+
+Developed in 2008 by **Network Services, Information Services, University of Bristol**.
+
+| Person | Role |
+|---|---|
+| Chris Lewis | Main author. Comments tagged `cl2190` are his |
+| Rowan Coleman | Authentication: the password file, login method and SSH or Telnet choice |
+| Ian Stubbs | Requested the port security functions |
+| Andy Sainsbury | Product owner: defined the module's scope and functional requirements. Responsible for fixes and changes after delivery |
 
 ## History
 

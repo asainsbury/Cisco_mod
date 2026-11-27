@@ -18,7 +18,7 @@ our @ISA = ("Expect");
 
 =pod
 
-=head1 Cisco Perl Switch Interface
+=head1 Information Services Cisco Perl Switch Interface
 
 =head2 Overview
 
@@ -286,7 +286,7 @@ sub getconfig {
 
 
 # cl2190 | 2008-06-06 | Use nmap to query the device for open ports, and use
-# the most secure one according to the original design (I wish Perl had native 
+# the most secure one according to Rowan's coding (I wish Perl had native 
 # enums...)
 sub get_login_method
 {
@@ -1058,7 +1058,7 @@ sub get_interface_vlans
     return ($vlan);
 }
 
-#Had to edit the original function, as it wasn't matching the correct section of the line.
+#Had to edit Chris's function, as it wasn't matching the correct section of the line.
 #If you match word-white_space-digit-white_space-word you can correctly match the vlan.
 #Then mop up the rest with trunk and unassigned.
 sub get_interface_vlans_2
@@ -1326,7 +1326,7 @@ sub is_configured_trunk_port
     }
     
     # cl2190 | 2008-06-26 | Cisco switch will auto-negociate to trunk mode
-    # Colleague: "If you like, it's not exactly right, but..."
+    # Ian: "If you like, it's not exactly right, but..."
     return 0;
 }
 
@@ -1472,6 +1472,7 @@ how many MAC addresses are connected to it.
 Upper default is 99999
 Lower default is 0
 
+I<Requested by Ian Stubbs>
 
 
 =cut
@@ -1541,7 +1542,7 @@ sub enable_mac_filtering
         $prefix .= " ";
     }
     
-    # cl2190 | 2008-06-26 | Colleague: "You can't break anything if it's this high"
+    # cl2190 | 2008-06-26 | Ian: "You can't break anything if it's this high"
     $threshold = 255 if not defined($threshold);
     
     $self->send("configure terminal\n");
@@ -1783,7 +1784,7 @@ sub save
 
 =head2 Authors
 
-Original author: cl2190.
+Chris Lewis (C<cl2190>), main author, and Rowan Coleman (authentication), Network Services, Information Services, University of Bristol, 2008. Product owner, and fixes after delivery: Andy Sainsbury.
 
 =cut
 
