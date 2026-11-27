@@ -98,7 +98,8 @@ sub login {
 
 	while (1) {
 		# What the device may show while logging in. "> " and "#" cover devices that use a
-		# different prompt or log straight in at the privileged prompt (from the 2016 version).
+		# different prompt or log straight in at the privileged prompt, such as Cisco ISE and Nexus contexts
+		# (added in 2013 for ISE; see use-cases/ise-overload-reload).
 		my @exps = ("assword:", "> ", "yes/no", "continue", ">", "sername", "#");
 		my ($loc, $err) = $self->expect(4, @exps);
 

@@ -104,6 +104,12 @@ The first entry whose regex matches the device wins, so put specific patterns be
 
 `ciscoDoc.html` is the original documentation (the module's POD comments rendered as HTML) for the connection and output functions.
 
+## Use cases
+
+| Folder | What it does |
+|---|---|
+| [use-cases/ise-overload-reload](use-cases/ise-overload-reload/) | University of Melbourne, 2013: Splunk spots Cisco ISE nodes dropping RADIUS requests under overload, and two Perl scripts use `CISCO.pm` to restart ISE on the affected node, with guards against reload loops and email to the network team. Four production reloads in its first week |
+
 ## Compared with Ansible
 
 Cisco_mod was written in 2008, about four years before Ansible existed and eight years before Ansible could manage Cisco devices. It solved, in Perl and Expect, problems the network automation tools later standardised.
@@ -149,7 +155,7 @@ Developed in 2008 by **Network Services, Information Services, University of Bri
 | Chris Lewis | Main author. Comments tagged `cl2190` are his |
 | Rowan Coleman | Authentication: the password file, login method and SSH or Telnet choice |
 | Ian Stubbs | Requested the port security functions |
-| Andy Sainsbury | Product owner: defined the module's scope and functional requirements. Responsible for fixes and changes after delivery |
+| Andy Sainsbury | Product owner: defined the module's scope and functional requirements. Responsible for fixes and changes after delivery, including the `#` prompt handling (2013), and author of the ISE overload use case |
 
 ## History
 
@@ -160,14 +166,14 @@ On 2026-11-28 seven copies of the module, from 2009 to 2016, were combined into 
 | 2009 to 2010 (`CISCO.pm~`, a dated copy) | The full module |
 | 2011 (`CISCO2.pm`) | A branch that could read an encrypted password file (Blowfish, via `Crypt::CBC`) and forced SSH. Its hard-coded key was removed before publishing |
 | 2012 to 2013 (`CISCO.pm.old`, `CISCO_ORIG.pm`) | The full module, last updated. **Used as the base** |
-| 2013 to 2016 (a zip snapshot, then `CISCO.pm`) | Only the connection and output functions, with better prompt handling |
+| 2013 to 2016 (a zip snapshot, then `CISCO.pm`) | Only the connection and output functions, with better prompt handling. The `#` prompt handling was added at the University of Melbourne in 2013 for Cisco ISE (see [Use cases](#use-cases)) |
 
 What the combined file takes from each, and what it fixes:
 
 | Change | From |
 |---|---|
 | Every function from the full module | 2013 |
-| `login()` and `enable()` recognise `> ` and `#` prompts, so devices that log straight in at `#` or use a different prompt don't hang; 4-second waits | 2016 |
+| `login()` and `enable()` recognise `> ` and `#` prompts, so devices that log straight in at `#` (Cisco ISE, Nexus contexts) or use a different prompt don't hang; 4-second waits | 2013 (`#`, for ISE) and 2016 |
 | SSH is chosen whenever port 22 is open. Before, a device with both ports open got Telnet, because nmap lists port 23 after 22 | 2016 |
 | `logout()` also sends `exit` | 2016 |
 | `short_host`, `short_acl`, `acl_number` | 2016 |
